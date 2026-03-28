@@ -54,7 +54,10 @@
             pc.canSendIceCandidates = false
             
             addPeerConnectionEventListeners(pc)
-            pc.ontrack = e => audioEl.srcObject = e.streams[0]
+            pc.ontrack = e => {
+                audioEl.srcObject = e.streams[0]
+                audioEl.play().catch(err => console.error('Audio play failed:', err))
+            }
             // SmallWebRTCTransport expects to receive both transceivers
             pc.addTransceiver(audioTrack, { direction: 'sendrecv' })
             pc.addTransceiver('video', { direction: 'sendrecv' })

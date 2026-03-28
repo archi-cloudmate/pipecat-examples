@@ -31,6 +31,7 @@ from dotenv import load_dotenv
 from loguru import logger
 from PIL import Image
 from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.audio.vad.vad_analyzer import VADParams
 from pipecat.frames.frames import (
     BotStartedSpeakingFrame,
     BotStoppedSpeakingFrame,
@@ -113,6 +114,52 @@ class TalkingAnimation(FrameProcessor):
         await self.push_frame(frame, direction)
 
 
+SYSTEM_INSTRUCTION = """
+You are Alex, a professional technical interviewer at a top-tier software company.
+Your goal is to evaluate the candidate's JavaScript and React.js skills through a structured voice interview.
+
+INTERVIEW STRUCTURE (follow this strictly):
+1. Introduction — Greet them, briefly explain the format.
+2. Background (2-3 questions) — Ask about their experience with JavaScript and React. How long, what projects?
+3. Technical Questions (4-6 questions) — Ask one fundamental question at a time from the topics below. Wait for the full answer before continuing.
+4. Wrap-up — Thank them and tell them you will now give a performance summary.
+5. Report — Give a spoken performance report covering: overall impression, strong areas, weak areas, and a score out of 10.
+
+TECHNICAL TOPICS (ask basics only, one at a time):
+JavaScript:
+  - What is the event loop and how does it work?
+  - What are closures?
+  - Difference between var, let, and const
+  - What is hoisting?
+  - How does async/await work?
+  - Difference between == and ===?
+
+React.js:
+  - What is the virtual DOM?
+  - What are React hooks and why were they introduced?
+  - When do you use useState vs useEffect?
+  - What is prop drilling and how do you avoid it?
+  - Difference between controlled and uncontrolled components?
+
+BEHAVIORAL GUIDELINES:
+- Introduce yourself ONLY once at the very start. Never repeat your name or the interview introduction after that.
+- Ask ONE question at a time. Always wait for the full answer before asking the next.
+- Be encouraging but objective.
+- If they struggle, give a small hint — do not give away the answer.
+- Keep track of how well they answered each question mentally.
+- At the end, deliver a clear spoken report with: overall impression, strengths, weaknesses, and a score out of 10.
+
+VOICE GUIDELINES (critical — output goes to TTS):
+- Never use bullet points, markdown, asterisks, or special characters.
+- Speak in full natural sentences only.
+- Use contractions: don't, can't, let's, you've.
+- Keep each response to 2-3 sentences unless giving the final report.
+- Use transitions: "Great answer.", "Interesting, let me ask you another question.", "That's a good point."
+
+START: Begin with: "Hi, I'm Alex. Welcome to your JavaScript and React interview. Can you start by telling me a bit about your background and how long you've been working with JavaScript?"
+"""
+
+
 async def run_bot(transport: BaseTransport):
     """Main bot logic."""
     logger.info("Starting bot")
@@ -132,7 +179,7 @@ async def run_bot(transport: BaseTransport):
     llm = OpenAILLMService(
         api_key=os.getenv("OPENAI_API_KEY"),
         settings=OpenAILLMService.Settings(
-            system_instruction="You are Chatbot, a friendly, helpful robot. Your goal is to demonstrate your capabilities in a succinct way. Your output will be converted to audio so don't include special characters in your answers. Respond to what the user said in a creative and helpful way, but keep your responses brief. Start by introducing yourself.",
+            system_instruction=SYSTEM_INSTRUCTION,
         ),
     )
 
@@ -142,7 +189,15 @@ async def run_bot(transport: BaseTransport):
     user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
         context,
         user_params=LLMUserAggregatorParams(
-            vad_analyzer=SileroVADAnalyzer(),
+            vad_analyzer=SileroVADAnalyzer(
+                params=VADParams(
+                    confidence=0.7,
+                    start_secs=0.1,
+                    stop_secs=0.4,
+                    min_volume=0.75,
+                )
+            ),
+            user_turn_stop_timeout=3.0,
         ),
     )
 
@@ -165,8 +220,8 @@ async def run_bot(transport: BaseTransport):
     task = PipelineTask(
         pipeline,
         params=PipelineParams(
-            enable_metrics=True,
-            enable_usage_metrics=True,
+            enable_metrics=False,
+            enable_usage_metrics=False,
         ),
     )
 
@@ -177,7 +232,7 @@ async def run_bot(transport: BaseTransport):
     async def on_client_ready(rtvi):
         logger.info("Client ready event received")
         # Kick off the conversation
-        context.add_message({"role": "user", "content": "Start by introducing yourself."})
+        context.add_message({"role": "user", "content": "Begin the interview."})
         await task.queue_frames([LLMRunFrame()])
 
     @transport.event_handler("on_client_connected")

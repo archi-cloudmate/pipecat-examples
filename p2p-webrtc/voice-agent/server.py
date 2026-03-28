@@ -5,13 +5,14 @@
 #
 
 import argparse
+import os
 import sys
 from contextlib import asynccontextmanager
 
 import uvicorn
 from dotenv import load_dotenv
-from fastapi import BackgroundTasks, FastAPI, Request
-from fastapi.responses import FileResponse
+from fastapi import BackgroundTasks, FastAPI, Request, WebSocket
+from fastapi.responses import FileResponse, Response
 from loguru import logger
 from pipecat.transports.smallwebrtc.request_handler import (
     SmallWebRTCPatchRequest,
@@ -19,7 +20,7 @@ from pipecat.transports.smallwebrtc.request_handler import (
     SmallWebRTCRequestHandler,
 )
 
-from bot import run_bot
+from bot import run_bot, run_twilio_bot
 
 # Load environment variables
 load_dotenv(override=True)
@@ -30,15 +31,17 @@ app = FastAPI()
 small_webrtc_handler: SmallWebRTCRequestHandler = SmallWebRTCRequestHandler()
 
 
+# ─────────────────────────────────────────────────────────────
+# SmallWebRTC routes (browser)
+# ─────────────────────────────────────────────────────────────
+
 @app.post("/api/offer")
 async def offer(request: SmallWebRTCRequest, background_tasks: BackgroundTasks):
     """Handle WebRTC offer requests via SmallWebRTCRequestHandler."""
 
-    # Prepare runner arguments with the callback to run your bot
     async def webrtc_connection_callback(connection):
         background_tasks.add_task(run_bot, connection)
 
-    # Delegate handling to SmallWebRTCRequestHandler
     answer = await small_webrtc_handler.handle_web_request(
         request=request,
         webrtc_connection_callback=webrtc_connection_callback,
@@ -58,20 +61,90 @@ async def serve_index():
     return FileResponse("index.html")
 
 
+# ─────────────────────────────────────────────────────────────
+# Twilio routes (phone)
+# ─────────────────────────────────────────────────────────────
+
+def _twiml_connect_response() -> str:
+    """Build a TwiML <Connect><Stream> response pointing at our WebSocket."""
+    server_url = os.getenv("SERVER_URL", "http://localhost:7860")
+    ws_url = server_url.replace("https://", "wss://").replace("http://", "ws://")
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        "<Response>"
+        "<Connect>"
+        f'<Stream url="{ws_url}/twilio/ws"/>'
+        "</Connect>"
+        "</Response>"
+    )
+
+
+@app.post("/twilio/incoming")
+async def twilio_incoming():
+    """TwiML webhook — Twilio calls this when an inbound call arrives."""
+    logger.info("Inbound Twilio call received")
+    return Response(content=_twiml_connect_response(), media_type="application/xml")
+
+
+@app.post("/twilio/twiml")
+async def twilio_twiml():
+    """TwiML webhook — Twilio fetches this after dialling an outbound call."""
+    logger.info("Outbound Twilio TwiML requested")
+    return Response(content=_twiml_connect_response(), media_type="application/xml")
+
+
+@app.post("/twilio/outbound")
+async def twilio_outbound(request: Request):
+    """REST endpoint — call this to initiate an outbound call to a phone number.
+
+    Body (JSON): { "to_number": "+91xxxxxxxxxx" }
+    """
+    from twilio.rest import Client as TwilioClient
+
+    body = await request.json()
+    to_number = body.get("to_number")
+    if not to_number:
+        return {"error": "to_number is required"}
+
+    from_number = os.getenv("TWILIO_PHONE_NUMBER")
+    server_url = os.getenv("SERVER_URL", "http://localhost:7860")
+
+    client = TwilioClient(
+        os.getenv("TWILIO_ACCOUNT_SID"),
+        os.getenv("TWILIO_AUTH_TOKEN"),
+    )
+    call = client.calls.create(
+        to=to_number,
+        from_=from_number,
+        url=f"{server_url}/twilio/twiml",
+        method="POST",
+    )
+    logger.info(f"Outbound call initiated: {call.sid} → {to_number}")
+    return {"call_sid": call.sid, "status": call.status}
+
+
+@app.websocket("/twilio/ws")
+async def twilio_websocket(websocket: WebSocket):
+    """WebSocket endpoint — shared by inbound and outbound Twilio calls."""
+    await websocket.accept()
+    logger.info("Twilio WebSocket connected")
+    await run_twilio_bot(websocket)
+
+
+# ─────────────────────────────────────────────────────────────
+# App lifecycle
+# ─────────────────────────────────────────────────────────────
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    yield  # Run app
+    yield
     await small_webrtc_handler.close()
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="WebRTC demo")
-    parser.add_argument(
-        "--host", default="localhost", help="Host for HTTP server (default: localhost)"
-    )
-    parser.add_argument(
-        "--port", type=int, default=7860, help="Port for HTTP server (default: 7860)"
-    )
+    parser = argparse.ArgumentParser(description="Voice agent server (WebRTC + Twilio)")
+    parser.add_argument("--host", default="localhost", help="Host (default: localhost)")
+    parser.add_argument("--port", type=int, default=7860, help="Port (default: 7860)")
     parser.add_argument("--verbose", "-v", action="count")
     args = parser.parse_args()
 

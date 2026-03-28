@@ -138,10 +138,8 @@ class VoiceChatClient {
       if (!participant?.local) {
         if (track.kind === 'audio') {
           this.addEvent('track-started', 'Bot audio track');
-          const audio = document.createElement('audio');
-          audio.autoplay = true;
+          const audio = document.getElementById('bot-audio');
           audio.srcObject = new MediaStream([track]);
-          document.body.appendChild(audio);
         } else if (track.kind === 'video') {
           this.addEvent('track-started', 'Bot video track');
           this.setupVideoTrack(track);
