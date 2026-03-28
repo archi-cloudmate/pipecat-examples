@@ -172,6 +172,7 @@ async def run_twilio_bot(websocket):
     call_sid = ""
     while True:
         raw = await websocket.receive_text()
+        logger.info(f"[Twilio] raw message: {raw[:300]}")
         msg = json.loads(raw)
         event = msg.get("event")
         if event == "connected":

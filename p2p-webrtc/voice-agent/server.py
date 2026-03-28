@@ -80,17 +80,23 @@ def _twiml_connect_response() -> str:
 
 
 @app.post("/twilio/incoming")
-async def twilio_incoming():
+async def twilio_incoming(request: Request):
     """TwiML webhook — Twilio calls this when an inbound call arrives."""
-    logger.info("Inbound Twilio call received")
-    return Response(content=_twiml_connect_response(), media_type="application/xml")
+    body = await request.body()
+    logger.info(f"[Twilio] /incoming hit | body={body.decode()}")
+    twiml = _twiml_connect_response()
+    logger.info(f"[Twilio] Responding with TwiML: {twiml}")
+    return Response(content=twiml, media_type="application/xml")
 
 
 @app.post("/twilio/twiml")
-async def twilio_twiml():
+async def twilio_twiml(request: Request):
     """TwiML webhook — Twilio fetches this after dialling an outbound call."""
-    logger.info("Outbound Twilio TwiML requested")
-    return Response(content=_twiml_connect_response(), media_type="application/xml")
+    body = await request.body()
+    logger.info(f"[Twilio] /twiml hit | body={body.decode()}")
+    twiml = _twiml_connect_response()
+    logger.info(f"[Twilio] Responding with TwiML: {twiml}")
+    return Response(content=twiml, media_type="application/xml")
 
 
 @app.post("/twilio/outbound")
@@ -126,8 +132,9 @@ async def twilio_outbound(request: Request):
 @app.websocket("/twilio/ws")
 async def twilio_websocket(websocket: WebSocket):
     """WebSocket endpoint — shared by inbound and outbound Twilio calls."""
+    logger.info(f"[Twilio] WebSocket connection attempt from {websocket.client}")
     await websocket.accept()
-    logger.info("Twilio WebSocket connected")
+    logger.info("[Twilio] WebSocket accepted — starting bot")
     await run_twilio_bot(websocket)
 
 
