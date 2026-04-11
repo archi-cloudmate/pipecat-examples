@@ -21,6 +21,7 @@ from pipecat.processors.aggregators.llm_response_universal import (
 from pipecat.services.deepgram.stt import DeepgramSTTService
 from pipecat.services.elevenlabs.tts import ElevenLabsTTSService
 from pipecat.services.openai.llm import OpenAILLMService
+from pipecat.services.simli.video import SimliVideoService
 from pipecat.transports.base_transport import TransportParams
 from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 
@@ -64,8 +65,13 @@ START: Say exactly: "Hi, I'm Alex. Welcome to your technical interview. Can you 
 """
 
 
-async def create_pipeline(transport):
-    """Shared pipeline factory — works with any transport."""
+async def create_pipeline(transport, use_avatar=False):
+    """Shared pipeline factory — works with any transport.
+
+    Args:
+        transport: The transport to use (SmallWebRTC or FastAPIWebsocket).
+        use_avatar: If True, adds SimliVideoService for real-time avatar rendering.
+    """
     stt = DeepgramSTTService(api_key=os.getenv("DEEPGRAM_API_KEY"))
 
     tts = ElevenLabsTTSService(
@@ -98,17 +104,28 @@ async def create_pipeline(transport):
         ),
     )
 
-    pipeline = Pipeline(
-        [
-            transport.input(),
-            stt,
-            user_aggregator,
-            llm,
-            tts,
-            transport.output(),
-            assistant_aggregator,
-        ]
-    )
+    # Build pipeline processors list
+    processors = [
+        transport.input(),
+        stt,
+        user_aggregator,
+        llm,
+        tts,
+    ]
+
+    # Add Simli avatar service if enabled (after TTS, before transport output)
+    if use_avatar:
+        simli = SimliVideoService(
+            api_key=os.getenv("SIMLI_API_KEY"),
+            face_id=os.getenv("SIMLI_FACE_ID"),
+        )
+        processors.append(simli)
+        logger.info("Avatar enabled: SimliVideoService added to pipeline")
+
+    processors.append(transport.output())
+    processors.append(assistant_aggregator)
+
+    pipeline = Pipeline(processors)
 
     task = PipelineTask(
         pipeline,
@@ -127,17 +144,23 @@ async def run_bot(webrtc_connection):
 
 
 async def run_webrtc_bot(webrtc_connection):
-    """SmallWebRTC transport entry point."""
+    """SmallWebRTC transport entry point with optional avatar."""
+    use_avatar = bool(os.getenv("SIMLI_API_KEY") and os.getenv("SIMLI_FACE_ID"))
+
     transport = SmallWebRTCTransport(
         webrtc_connection=webrtc_connection,
         params=TransportParams(
             audio_in_enabled=True,
             audio_out_enabled=True,
             audio_out_10ms_chunks=2,
+            video_out_enabled=use_avatar,
+            video_out_width=512,
+            video_out_height=512,
+            video_out_framerate=25,
         ),
     )
 
-    task, context = await create_pipeline(transport)
+    task, context = await create_pipeline(transport, use_avatar=use_avatar)
 
     @transport.event_handler("on_client_connected")
     async def on_client_connected(transport, client):

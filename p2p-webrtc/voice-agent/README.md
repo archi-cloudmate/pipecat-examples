@@ -1,3 +1,29 @@
+Part 1: Runnable Commands for Existing Voice Agent
+# 1. Navigate to project
+cd /Users/cloudmate-pc-20/Desktop/pipecat-examples/p2p-webrtc/voice-agent
+
+# 2. Activate virtual environment
+source venv/bin/activate
+
+# 3. Run server (default: localhost:7860)
+python server.py
+
+# 4. Run with custom host/port
+python server.py --host 0.0.0.0 --port 8000
+
+# 5. Run with verbose logging
+python server.py -vvv
+
+# 6. Open browser client
+open http://localhost:7860
+
+# 7. Make outbound Twilio call
+curl -X POST http://localhost:7860/twilio/outbound \
+  -H "Content-Type: application/json" \
+  -d '{"to_number": "+91XXXXXXXXXX"}'
+
+
+
 # Voice Agent
 
 A Pipecat example demonstrating the simplest way to create a voice agent using `SmallWebRTCTransport`.
@@ -89,3 +115,5 @@ const config = {
 - WebRTC requires a secure environment (HTTPS) for full functionality in production.
 
 Happy coding! 🎉
+
+

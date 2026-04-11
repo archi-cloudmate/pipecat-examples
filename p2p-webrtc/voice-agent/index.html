@@ -5,14 +5,99 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>WebRTC Voice Agent</title>
     <style>
-        body { font-family: Arial, sans-serif; text-align: center; margin-top: 50px; }
-        #status { font-size: 20px; margin: 20px; }
-        button { padding: 10px 20px; font-size: 16px; }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'Segoe UI', Arial, sans-serif;
+            text-align: center;
+            background: #0f0f1a;
+            color: #e0e0e0;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+        h1 {
+            font-size: 24px;
+            font-weight: 600;
+            margin-bottom: 8px;
+            color: #ffffff;
+        }
+        #status {
+            font-size: 14px;
+            margin-bottom: 16px;
+            color: #888;
+        }
+        #status.connected { color: #4caf50; }
+        #status.connecting { color: #ff9800; }
+
+        #avatar-container {
+            width: 512px;
+            height: 512px;
+            border-radius: 16px;
+            overflow: hidden;
+            background: #1a1a2e;
+            margin-bottom: 20px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border: 2px solid #2a2a4a;
+            position: relative;
+        }
+        #avatar-container.no-avatar {
+            width: 200px;
+            height: 200px;
+        }
+        #video-el {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: none;
+        }
+        #avatar-placeholder {
+            font-size: 64px;
+            opacity: 0.3;
+        }
+        #avatar-label {
+            position: absolute;
+            bottom: 12px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0,0,0,0.6);
+            padding: 4px 16px;
+            border-radius: 8px;
+            font-size: 13px;
+            color: #ccc;
+            display: none;
+        }
+
+        #connect-btn {
+            padding: 12px 32px;
+            font-size: 16px;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            background: #4a6cf7;
+            color: white;
+            font-weight: 600;
+            transition: background 0.2s;
+        }
+        #connect-btn:hover { background: #3b5de7; }
+        #connect-btn.disconnect {
+            background: #e74c3c;
+        }
+        #connect-btn.disconnect:hover { background: #c0392b; }
     </style>
 </head>
 <body>
-    <h1>WebRTC Voice Agent</h1>
+    <h1>AI Interview Agent</h1>
     <p id="status">Disconnected</p>
+    <div id="avatar-container" class="no-avatar">
+        <video id="video-el" autoplay playsinline></video>
+        <div id="avatar-placeholder">&#x1f399;</div>
+        <div id="avatar-label">Alex - AI Interviewer</div>
+    </div>
     <button id="connect-btn">Connect</button>
     <audio id="audio-el" autoplay></audio>
 
@@ -20,6 +105,10 @@
         const statusEl = document.getElementById("status")
         const buttonEl = document.getElementById("connect-btn")
         const audioEl = document.getElementById("audio-el")
+        const videoEl = document.getElementById("video-el")
+        const avatarContainer = document.getElementById("avatar-container")
+        const avatarPlaceholder = document.getElementById("avatar-placeholder")
+        const avatarLabel = document.getElementById("avatar-label")
 
         let connected = false
         let peerConnection = null
@@ -55,8 +144,18 @@
             
             addPeerConnectionEventListeners(pc)
             pc.ontrack = e => {
-                audioEl.srcObject = e.streams[0]
-                audioEl.play().catch(err => console.error('Audio play failed:', err))
+                if (e.track.kind === 'video') {
+                    videoEl.srcObject = new MediaStream([e.track])
+                    videoEl.play().catch(err => console.error('Video play failed:', err))
+                    // Show avatar video, hide placeholder
+                    videoEl.style.display = 'block'
+                    avatarPlaceholder.style.display = 'none'
+                    avatarContainer.classList.remove('no-avatar')
+                    avatarLabel.style.display = 'block'
+                } else if (e.track.kind === 'audio') {
+                    audioEl.srcObject = new MediaStream([e.track])
+                    audioEl.play().catch(err => console.error('Audio play failed:', err))
+                }
             }
             // SmallWebRTCTransport expects to receive both transceivers
             pc.addTransceiver(audioTrack, { direction: 'sendrecv' })
@@ -121,21 +220,32 @@
         }
 
         const _onConnecting = () => {
-            statusEl.textContent = "Connecting"
+            statusEl.textContent = "Connecting..."
+            statusEl.className = "connecting"
             buttonEl.textContent = "Disconnect"
+            buttonEl.classList.add("disconnect")
             connected = true
         }
 
         const _onConnected = () => {
-            statusEl.textContent = "Connected"
-            buttonEl.textContent = "Disconnect"
+            statusEl.textContent = "Connected - Interview in progress"
+            statusEl.className = "connected"
+            buttonEl.textContent = "End Interview"
+            buttonEl.classList.add("disconnect")
             connected = true
         }
 
         const _onDisconnected = () => {
             statusEl.textContent = "Disconnected"
-            buttonEl.textContent = "Connect"
+            statusEl.className = ""
+            buttonEl.textContent = "Start Interview"
+            buttonEl.classList.remove("disconnect")
             connected = false
+            // Reset avatar display
+            videoEl.style.display = 'none'
+            avatarPlaceholder.style.display = 'block'
+            avatarContainer.classList.add('no-avatar')
+            avatarLabel.style.display = 'none'
         }
 
         const disconnect = () => {
